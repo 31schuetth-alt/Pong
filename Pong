@@ -1,0 +1,749 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+ <meta charset="UTF-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1.0">
+ <title>Pong Legends: Neon Arena</title>
+ <style>
+ @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap');
+
+ :root {
+ --bg-color: #050510;
+ --neon-blue: #00f3ff;
+ --neon-pink: #ff0055;
+ --neon-green: #00ff66;
+ --neon-fire: #ffaa00;
+ --text-color: #ffffff;
+ }
+
+ body {
+ margin: 0;
+ padding: 0;
+ display: flex;
+ flex-direction: column;
+ align-items: center;
+ justify-content: center;
+ height: 100vh;
+ background-color: var(--bg-color);
+ font-family: 'Orbitron', sans-serif;
+ color: var(--text-color);
+ overflow: hidden;
+ user-select: none;
+ }
+
+ /* Scanline effect */
+ body::after {
+ content: "";
+ position: absolute;
+ top: 0;
+ left: 0;
+ width: 100vw;
+ height: 100vh;
+ background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.25) 50%), linear-gradient(90deg, rgba(255, 0, 0, 0.06), rgba(0, 255, 0, 0.02), rgba(0, 0, 255, 0.06));
+ background-size: 100% 2px, 3px 100%;
+ pointer-events: none;
+ z-index: 10;
+ }
+
+ .ui-panel {
+ position: absolute;
+ top: 20px;
+ width: 800px;
+ display: flex;
+ justify-content: space-between;
+ pointer-events: none;
+ z-index: 5;
+ }
+
+ .score {
+ font-size: 4rem;
+ text-shadow: 0 0 20px currentColor;
+ opacity: 0.8;
+ transition: transform 0.1s;
+ }
+
+ .player-score { color: var(--neon-blue); }
+ .bot-score { color: var(--neon-pink); }
+
+ #game-container {
+ position: relative;
+ box-shadow: 0 0 50px rgba(0, 243, 255, 0.1);
+ border: 2px solid #333;
+ cursor: none; /* Hide cursor inside game */
+ }
+
+ canvas {
+ background: radial-gradient(circle at center, #1a1a2e 0%, #050510 100%);
+ display: block;
+ }
+
+ .controls-hint {
+ margin-top: 15px;
+ color: #888;
+ font-size: 0.9rem;
+ text-align: center;
+ line-height: 1.5;
+ }
+
+ .key {
+ display: inline-block;
+ background: #333;
+ padding: 2px 8px;
+ border-radius: 4px;
+ border: 1px solid #555;
+ color: white;
+ font-size: 0.8rem;
+ font-family: monospace;
+ box-shadow: 0 2px 0 #111;
+ }
+
+ .ability-badge {
+ display: inline-block;
+ width: 10px;
+ height: 10px;
+ border-radius: 50%;
+ margin-right: 5px;
+ }
+
+ /* Overlay Styles */
+ .overlay {
+ position: absolute;
+ top: 0; left: 0; right: 0; bottom: 0;
+ background: rgba(0,0,0,0.8);
+ display: flex;
+ flex-direction: column;
+ justify-content: center;
+ align-items: center;
+ z-index: 20;
+ }
+ 
+ button {
+ background: transparent;
+ border: 2px solid var(--neon-blue);
+ color: var(--neon-blue);
+ padding: 15px 40px;
+ font-family: 'Orbitron', sans-serif;
+ font-size: 1.5rem;
+ cursor: pointer;
+ text-transform: uppercase;
+ letter-spacing: 2px;
+ transition: 0.2s;
+ box-shadow: 0 0 15px var(--neon-blue);
+ margin-top: 20px;
+ }
+
+ button:hover {
+ background: var(--neon-blue);
+ color: black;
+ box-shadow: 0 0 30px var(--neon-blue);
+ }
+
+ </style>
+</head>
+<body>
+
+ <div class="ui-panel">
+ <div class="score player-score" id="pScore">0</div>
+ <div class="score bot-score" id="bScore">0</div>
+ </div>
+
+ <div id="game-container">
+ <canvas id="gameCanvas" width="800" height="500"></canvas>
+ 
+ <div id="startOverlay" class="overlay">
+ <h1 style="font-size: 3rem; margin: 0; text-shadow: 0 0 20px var(--neon-blue);">NEON PONG</h1>
+ <p style="color: #aaa; margin-top: 10px;">First to 10 wins</p>
+ <button onclick="startGame()">Initialize</button>
+ </div>
+
+ <div id="gameOverOverlay" class="overlay" style="display: none;">
+ <h1 id="winnerText" style="font-size: 3rem;">GAME OVER</h1>
+ <button onclick="resetGame()">Rematch</button>
+ </div>
+ </div>
+
+ <div class="controls-hint">
+ <div><span class="ability-badge" style="background:var(--neon-pink)"></span><strong>SMASH</strong> (50 Energy): Left Click or <span class="key">Z</span></div>
+ <div><span class="ability-badge" style="background:var(--neon-green)"></span><strong>SHIELD</strong> (60 Energy): Right Click or <span class="key">X</span></div>
+ <div style="margin-top:5px; font-size: 0.8rem; opacity: 0.6;">Mouse controls paddle movement</div>
+ </div>
+
+ <script>
+ const canvas = document.getElementById('gameCanvas');
+ const ctx = canvas.getContext('2d');
+ const pScoreEl = document.getElementById('pScore');
+ const bScoreEl = document.getElementById('bScore');
+ const startOverlay = document.getElementById('startOverlay');
+ const gameOverOverlay = document.getElementById('gameOverOverlay');
+
+ // --- Game Config ---
+ const PADDLE_WIDTH = 15;
+ const PADDLE_HEIGHT = 80;
+ const BALL_SIZE = 10;
+ const MAX_ENERGY = 100;
+ const ENERGY_REGEN = 0.15;
+ const FIREBALL_SPEED = 18; // Speed required to ignite
+ 
+ // --- Game State ---
+ let gameRunning = false;
+ let particles = [];
+ let screenShake = 0;
+
+ const player = {
+ x: 20,
+ y: canvas.height/2 - PADDLE_HEIGHT/2,
+ h: PADDLE_HEIGHT,
+ color: '#00f3ff',
+ score: 0,
+ energy: 100,
+ activeSmash: false, // Next hit is a smash
+ activeShield: false, // Paddle is bigger
+ shieldTimer: 0
+ };
+
+ const bot = {
+ x: canvas.width - 35,
+ y: canvas.height/2 - PADDLE_HEIGHT/2,
+ h: PADDLE_HEIGHT,
+ color: '#ff0055',
+ score: 0,
+ energy: 100,
+ activeSmash: false,
+ activeShield: false,
+ shieldTimer: 0,
+ speed: 5
+ };
+
+ const ball = {
+ x: canvas.width/2,
+ y: canvas.height/2,
+ vx: 0,
+ vy: 0,
+ speed: 7,
+ baseSpeed: 7,
+ isSmash: false, // Ability active
+ isFireball: false, // High speed active
+ lastHitter: null,
+ trail: [] // Array of {x, y}
+ };
+
+ // --- Input Handling ---
+ let mouseY = canvas.height/2;
+
+ canvas.addEventListener('mousemove', (e) => {
+ const rect = canvas.getBoundingClientRect();
+ mouseY = e.clientY - rect.top;
+ });
+
+ // Abilities (Mouse)
+ canvas.addEventListener('mousedown', (e) => {
+ if(!gameRunning) return;
+ if(e.button === 0) activateSmash(player); // Left Click
+ if(e.button === 2) activateShield(player); // Right Click
+ });
+
+ // Abilities (Keyboard)
+ window.addEventListener('keydown', (e) => {
+ if(!gameRunning) return;
+ if(e.key.toLowerCase() === 'z') activateSmash(player);
+ if(e.key.toLowerCase() === 'x') activateShield(player);
+ });
+
+ // Prevent Context Menu
+ canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+ function startGame() {
+ startOverlay.style.display = 'none';
+ gameOverOverlay.style.display = 'none';
+ resetRound();
+ player.score = 0;
+ bot.score = 0;
+ player.energy = 100;
+ bot.energy = 100;
+ updateScore();
+ gameRunning = true;
+ requestAnimationFrame(loop);
+ }
+
+ function resetGame() {
+ gameOverOverlay.style.display = 'none';
+ startGame();
+ }
+
+ function resetRound() {
+ ball.x = canvas.width/2;
+ ball.y = canvas.height/2;
+ ball.speed = ball.baseSpeed;
+ ball.isSmash = false;
+ ball.isFireball = false;
+ ball.trail = [];
+ 
+ // Random start direction
+ const dirX = Math.random() > 0.5 ? 1 : -1;
+ const dirY = (Math.random() * 2 - 1);
+ 
+ ball.vx = dirX * ball.speed;
+ ball.vy = dirY * ball.speed;
+ 
+ // Normalize velocity vector roughly
+ const mag = Math.sqrt(ball.vx*ball.vx + ball.vy*ball.vy);
+ ball.vx = (ball.vx / mag) * ball.speed;
+ ball.vy = (ball.vy / mag) * ball.speed;
+ }
+
+ // --- Ability Logic ---
+
+ function activateSmash(entity) {
+ if (entity.energy >= 50 && !entity.activeSmash) {
+ entity.energy -= 50;
+ entity.activeSmash = true;
+ // Burst effect
+ for(let i=0; i<15; i++) {
+ spawnParticles(entity.x, entity.y + entity.h/2, 1, entity.color, 4);
+ }
+ }
+ }
+
+ function activateShield(entity) {
+ if (entity.energy >= 60 && !entity.activeShield) {
+ entity.energy -= 60;
+ entity.activeShield = true;
+ entity.shieldTimer = 180; // frames (~3 seconds)
+ spawnParticles(entity.x, entity.y, 20, '#00ff66', 2);
+ }
+ }
+
+ // --- Core Loop ---
+
+ function loop() {
+ if (!gameRunning) return;
+
+ update();
+ draw();
+ requestAnimationFrame(loop);
+ }
+
+ function update() {
+ // 1. Shake Decay
+ if(screenShake > 0) screenShake *= 0.9;
+ if(screenShake < 0.5) screenShake = 0;
+
+ // 2. Player Movement
+ // Clamp paddle inside canvas
+ let targetY = mouseY - player.h/2;
+ if (targetY < 0) targetY = 0;
+ if (targetY + player.h > canvas.height) targetY = canvas.height - player.h;
+ 
+ // Smooth lerp for visual flair
+ player.y += (targetY - player.y) * 0.2;
+
+ // 3. Bot AI
+ botAI();
+
+ // 4. Energy Regen
+ if (player.energy < MAX_ENERGY) player.energy += ENERGY_REGEN;
+ if (bot.energy < MAX_ENERGY) bot.energy += ENERGY_REGEN;
+
+ // 5. Ability Timers (Shield)
+ updateShield(player);
+ updateShield(bot);
+
+ // 6. Ball Logic
+ updateBall();
+ 
+ // 7. Particle Updates
+ updateParticles();
+ }
+
+ function updateBall() {
+ // Check Fireball State
+ ball.isFireball = ball.speed >= FIREBALL_SPEED;
+
+ // Save Trail
+ ball.trail.push({x: ball.x, y: ball.y});
+ if(ball.trail.length > 20) ball.trail.shift(); // Long trail
+
+ // Move
+ ball.x += ball.vx;
+ ball.y += ball.vy;
+
+ // Fireball Effect (Emit particles)
+ if (ball.isFireball) {
+ // Shake screen constantly when fireball is active
+ screenShake = Math.max(screenShake, 2);
+ 
+ // Spawn fire particles (moving opposite to velocity)
+ if (Math.random() < 0.8) {
+ particles.push({
+ x: ball.x + (Math.random() - 0.5) * 10,
+ y: ball.y + (Math.random() - 0.5) * 10,
+ vx: -ball.vx * 0.2 + (Math.random() - 0.5),
+ vy: -ball.vy * 0.2 + (Math.random() - 0.5),
+ life: 1.0,
+ color: Math.random() > 0.5 ? '#ffaa00' : '#ff4400', // Fire colors
+ size: Math.random() * 6 + 2,
+ decay: 0.05
+ });
+ }
+ }
+
+ // Wall Collisions (Top/Bottom)
+ if (ball.y < 0 || ball.y > canvas.height) {
+ ball.vy = -ball.vy;
+ screenShake = ball.isFireball ? 8 : 4;
+ spawnParticles(ball.x, ball.y, 10, '#fff', 3);
+ // Prevent sticking
+ ball.y = ball.y < 0 ? 0 : canvas.height; 
+ }
+
+ // Paddle Collisions
+ checkPaddleCollision(player, 1);
+ checkPaddleCollision(bot, -1);
+
+ // Scoring
+ if (ball.x < 0) {
+ bot.score++;
+ handleScore();
+ } else if (ball.x > canvas.width) {
+ player.score++;
+ handleScore();
+ }
+ }
+
+ function updateShield(entity) {
+ if (entity.activeShield) {
+ entity.h = PADDLE_HEIGHT * 1.5;
+ entity.shieldTimer--;
+ if (entity.shieldTimer <= 0) {
+ entity.activeShield = false;
+ entity.h = PADDLE_HEIGHT; // Reset
+ }
+ } else {
+ entity.h = PADDLE_HEIGHT;
+ }
+ }
+
+ function botAI() {
+ // Simple tracking with mistakes
+ let targetY = ball.y - bot.h/2;
+ 
+ // Reaction delay (only track if ball is coming towards bot)
+ if (ball.vx < 0) {
+ // Return to center slowly when ball is moving away
+ targetY = canvas.height/2 - bot.h/2;
+ }
+
+ // Move bot
+ if (bot.y < targetY) bot.y += bot.speed;
+ if (bot.y > targetY) bot.y -= bot.speed;
+
+ // Clamp
+ if (bot.y < 0) bot.y = 0;
+ if (bot.y + bot.h > canvas.height) bot.y = canvas.height - bot.h;
+
+ // --- Bot Ability Usage ---
+ 
+ // 1. Smash Logic: Ball coming close, moving fast towards opponent
+ if (ball.vx > 0 && ball.x > canvas.width - 200 && bot.energy >= 50 && !bot.activeSmash) {
+ // 30% chance to smash if conditions met
+ if(Math.random() < 0.05) activateSmash(bot);
+ }
+
+ // 2. Shield Logic: Ball moving fast, bot might miss
+ // Distance from center of paddle to ball
+ let dist = Math.abs((bot.y + bot.h/2) - ball.y);
+ if (ball.vx > 0 && ball.x > canvas.width - 250 && dist > 30 && bot.energy >= 60) {
+ activateShield(bot);
+ }
+ }
+
+ function checkPaddleCollision(paddle, direction) {
+ // Direction 1 = Player (Left), -1 = Bot (Right)
+ 
+ let hit = false;
+ 
+ if (direction === 1) { // Player
+ if (ball.x < paddle.x + PADDLE_WIDTH && 
+ ball.x > paddle.x && 
+ ball.y > paddle.y && 
+ ball.y < paddle.y + paddle.h) {
+ hit = true;
+ ball.x = paddle.x + PADDLE_WIDTH + 2; // Prevent sticking
+ }
+ } else { // Bot
+ if (ball.x > paddle.x && 
+ ball.x < paddle.x + PADDLE_WIDTH && 
+ ball.y > paddle.y && 
+ ball.y < paddle.y + paddle.h) {
+ hit = true;
+ ball.x = paddle.x - 2; // Prevent sticking
+ }
+ }
+
+ if (hit) {
+ // Calculate reflect angle based on where it hit the paddle
+ let collidePoint = ball.y - (paddle.y + paddle.h/2);
+ collidePoint = collidePoint / (paddle.h/2); // -1 to 1
+ 
+ let angleRad = collidePoint * (Math.PI/4); // Max 45 degrees
+ 
+ // Determine speed
+ let newSpeed = ball.speed;
+ 
+ // Speed ramping (Faster ramp up to get to Fireball state quicker)
+ newSpeed += 1.0;
+
+ // If Paddle had SMASH active
+ if (paddle.activeSmash) {
+ newSpeed = Math.max(newSpeed, FIREBALL_SPEED); // Instant Fireball speed
+ ball.isSmash = true;
+ paddle.activeSmash = false; // Consume ability
+ screenShake = 15;
+ spawnExplosion(ball.x, ball.y, paddle.color);
+ } else {
+ ball.isSmash = false; // Reset smash status
+ screenShake = 5;
+ }
+
+ // Cap speed so it doesn't break physics completely
+ if (newSpeed > 30) newSpeed = 30;
+
+ // Apply velocity
+ let dir = (direction === 1) ? 1 : -1;
+ ball.vx = dir * newSpeed * Math.cos(angleRad);
+ ball.vy = newSpeed * Math.sin(angleRad);
+ ball.speed = newSpeed; // Update current speed tracker
+ 
+ ball.lastHitter = paddle;
+ spawnParticles(ball.x, ball.y, 15, paddle.color, 5);
+ }
+ }
+
+ function handleScore() {
+ updateScore();
+ screenShake = 20;
+ spawnExplosion(ball.x, ball.y, '#fff');
+ 
+ if (player.score >= 10 || bot.score >= 10) {
+ gameRunning = false;
+ gameOverOverlay.style.display = 'flex';
+ const winnerText = document.getElementById('winnerText');
+ winnerText.innerText = player.score >= 10 ? "YOU WIN" : "BOT WINS";
+ winnerText.style.color = player.score >= 10 ? player.color : bot.color;
+ } else {
+ resetRound();
+ }
+ }
+
+ function updateScore() {
+ pScoreEl.innerText = player.score;
+ bScoreEl.innerText = bot.score;
+ 
+ // Pop animation
+ pScoreEl.style.transform = "scale(1.5)";
+ bScoreEl.style.transform = "scale(1.5)";
+ setTimeout(() => {
+ pScoreEl.style.transform = "scale(1)";
+ bScoreEl.style.transform = "scale(1)";
+ }, 100);
+ }
+
+ function updateParticles() {
+ for (let i = particles.length - 1; i >= 0; i--) {
+ let p = particles[i];
+ p.x += p.vx;
+ p.y += p.vy;
+ p.life -= p.decay || 0.02;
+ 
+ // Add some friction
+ p.vx *= 0.95;
+ p.vy *= 0.95;
+
+ if (p.life <= 0) particles.splice(i, 1);
+ }
+ }
+
+ // --- Rendering ---
+
+ function draw() {
+ // Screen Shake Transform
+ let dx = (Math.random() - 0.5) * screenShake;
+ let dy = (Math.random() - 0.5) * screenShake;
+ 
+ ctx.save();
+ ctx.translate(dx, dy);
+ 
+ // Clear Background with a faint trail for "motion blur" feel
+ ctx.fillStyle = '#050510';
+ ctx.fillRect(-20, -20, canvas.width+40, canvas.height+40);
+
+ // Additive Blending for Neon Glow
+ ctx.globalCompositeOperation = 'lighter';
+
+ // Draw Center Line
+ ctx.strokeStyle = '#222';
+ ctx.setLineDash([10, 15]);
+ ctx.lineWidth = 2;
+ ctx.beginPath();
+ ctx.moveTo(canvas.width/2, 0);
+ ctx.lineTo(canvas.width/2, canvas.height);
+ ctx.stroke();
+ ctx.setLineDash([]);
+
+ // Draw Particles
+ particles.forEach(p => {
+ ctx.globalAlpha = p.life;
+ ctx.fillStyle = p.color;
+ ctx.beginPath();
+ ctx.arc(p.x, p.y, p.size || 2, 0, Math.PI*2);
+ ctx.fill();
+ });
+ ctx.globalAlpha = 1;
+
+ // Draw Paddle (Player)
+ drawPaddle(player);
+ // Draw Paddle (Bot)
+ drawPaddle(bot);
+ 
+ // Draw Ball Trail
+ if (ball.trail.length > 1) {
+ ctx.beginPath();
+ for(let i=0; i<ball.trail.length - 1; i++) {
+ let point = ball.trail[i];
+ let nextPoint = ball.trail[i+1];
+ ctx.moveTo(point.x, point.y);
+ ctx.lineTo(nextPoint.x, nextPoint.y);
+ }
+ // Gradient trail based on state
+ let trailColor = ball.isFireball ? '#ffaa00' : (ball.lastHitter ? ball.lastHitter.color : '#fff');
+ ctx.strokeStyle = trailColor;
+ ctx.lineWidth = ball.isFireball ? 6 : 2;
+ ctx.stroke();
+ }
+
+ // Draw Ball
+ let ballColor = '#ddd';
+ let ballGlow = '#fff';
+ 
+ if (ball.isFireball) {
+ ballColor = '#ffff00'; // Yellow core
+ ballGlow = '#ff4400'; // Red/Orange glow
+ ctx.shadowBlur = 40;
+ } else if (ball.isSmash) {
+ ballColor = '#fff';
+ ballGlow = ball.lastHitter ? ball.lastHitter.color : '#fff';
+ ctx.shadowBlur = 20;
+ } else {
+ ctx.shadowBlur = 10;
+ ballGlow = '#00f3ff';
+ }
+ 
+ ctx.shadowColor = ballGlow;
+ ctx.fillStyle = ballColor;
+ 
+ ctx.beginPath();
+ ctx.arc(ball.x, ball.y, ball.isFireball ? BALL_SIZE + 2 : BALL_SIZE, 0, Math.PI*2);
+ ctx.fill();
+ ctx.shadowBlur = 0; // Reset
+
+ // Reset Composite for UI
+ ctx.globalCompositeOperation = 'source-over';
+ ctx.restore();
+ 
+ // Draw Energy Bars (Fixed position)
+ drawEnergyBar(20, 20, player);
+ drawEnergyBar(canvas.width - 120, 20, bot);
+ }
+
+ function drawPaddle(p) {
+ ctx.shadowColor = p.color;
+ ctx.shadowBlur = 15;
+ ctx.fillStyle = p.color;
+ 
+ // Shield Effect (Outline glow)
+ if (p.activeShield) {
+ ctx.shadowBlur = 25;
+ ctx.shadowColor = '#00ff66';
+ ctx.strokeStyle = '#00ff66';
+ ctx.lineWidth = 3;
+ ctx.strokeRect(p.x - 4, p.y - 4, PADDLE_WIDTH + 8, p.h + 8);
+ }
+
+ // Smash Effect (Weapon glow)
+ if (p.activeSmash) {
+ ctx.shadowBlur = 30;
+ ctx.fillStyle = '#fff'; // Flash white
+ }
+
+ ctx.fillRect(p.x, p.y, PADDLE_WIDTH, p.h);
+ 
+ // Reset for next draw
+ ctx.shadowBlur = 0;
+ 
+ // Tech Details
+ ctx.fillStyle = 'rgba(0,0,0,0.5)';
+ ctx.fillRect(p.x + 4, p.y + 4, PADDLE_WIDTH - 8, p.h - 8);
+ }
+
+ function drawEnergyBar(x, y, entity) {
+ const w = 100;
+ const h = 10;
+ 
+ // Background
+ ctx.fillStyle = '#222';
+ ctx.fillRect(x, y, w, h);
+ 
+ // Fill
+ ctx.shadowBlur = 10;
+ ctx.shadowColor = entity === player ? '#00f3ff' : '#ff0055';
+ ctx.fillStyle = entity === player ? '#00f3ff' : '#ff0055';
+ ctx.fillRect(x, y, w * (entity.energy / 100), h);
+ ctx.shadowBlur = 0;
+ 
+ // Border
+ ctx.strokeStyle = '#555';
+ ctx.lineWidth = 1;
+ ctx.strokeRect(x, y, w, h);
+ 
+ // Markers
+ ctx.fillStyle = '#fff';
+ ctx.globalAlpha = 0.5;
+ ctx.fillRect(x + w*0.5, y, 1, h); // 50% mark
+ ctx.fillRect(x + w*0.6, y, 1, h); // 60% mark
+ ctx.globalAlpha = 1;
+ 
+ // Label
+ ctx.fillStyle = '#888';
+ ctx.font = '10px sans-serif';
+ ctx.fillText("ENERGY", x, y + h + 12);
+ }
+
+ function spawnParticles(x, y, count, color, speedMult = 1) {
+ for(let i=0; i<count; i++) {
+ particles.push({
+ x: x,
+ y: y,
+ vx: (Math.random() - 0.5) * 5 * speedMult,
+ vy: (Math.random() - 0.5) * 5 * speedMult,
+ life: 1.0,
+ color: color,
+ size: Math.random() * 3 + 1,
+ decay: 0.02 + Math.random() * 0.03
+ });
+ }
+ }
+
+ function spawnExplosion(x, y, color) {
+ // Shockwave particles
+ spawnParticles(x, y, 40, color, 3);
+ // Core flash particles
+ spawnParticles(x, y, 10, '#fff', 1);
+ }
+
+ // Initial Draw
+ ctx.fillStyle = '#050510';
+ ctx.fillRect(0,0, canvas.width, canvas.height);
+ 
+ </script>
+</body>
+</html>
